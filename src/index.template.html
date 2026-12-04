@@ -1108,95 +1108,54 @@
     draw();
   })();
 
-  // ================= TAB 6: CASH RECONCILIATION (2-Oct-2026) =================
+  // ================= TAB 6: CASH REPORT (4-Dec-2026) =================
+  // Michael: show the 'Cash report' Google Sheet as it stands (Summary tab, one block per month),
+  // with each deposit ticked against the bank. Supersedes the three-way cash reconciliation.
   (function(){
     const w = document.getElementById('tab-cash'); if(!w) return;
-    const R = D.cashrec;
-    if(!R){ w.innerHTML = '<div class="card"><h2>Cash</h2><div class="muted">cash_recon.json has not been built yet.</div></div>'; return; }
-    const ML = m => m==='YTD' ? `${D.as_of.slice(0,4)} to date` : new Date(m+'-01T00:00:00').toLocaleDateString('en-GB',{month:'short',year:'numeric'});
-    const cur = D.as_of.slice(0,7);
-    const done = R.months.filter(m=>m<cur);
-    const st = { mo: done.length ? done[done.length-1] : 'YTD', open:null };
-    const n0 = v => v==null ? '–' : Math.round(v).toLocaleString('en-GB');
-    const diffCell = (v, warn=250) => v==null ? '<td class="n muted">–</td>' : `<td class="n ${Math.abs(v)>warn?(v<0?'bad':'warn'):''}">${v>0?'+':''}${n0(v)}</td>`;
+    const R = D.cashrep;
+    if(!R){ w.innerHTML = '<div class="card"><h2>Cash</h2><div class="muted">cash_report.json has not been built yet.</div></div>'; return; }
+    const st = { mo: R.months[R.months.length-1].key };
+    const m2 = v => (v<0?'(':'') + '£' + Math.abs(v).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2}) + (v<0?')':'');
+    const cell = (v, cls='') => `<td class="n ${cls}">${Math.abs(v)<0.005 ? '<span class="muted">–</span>' : m2(v)}</td>`;
+    const EXTRA = [['pending','Yet to be credited'],['unknown','Unknown'],['directors','Directors withdrawal'],['other','From/to other Maki']];
+    const tick = r => !r.dep_n ? '<span class="muted">–</span>'
+      : r.dep_ok===r.dep_n ? `<span class="good">✓</span> <span class="muted">${r.dep_ok}/${r.dep_n}</span>`
+      : `<span class="${r.dep_ok+r.dep_wait===r.dep_n?'warn':'bad'}">${r.dep_ok+r.dep_wait===r.dep_n?'…':'✗'}</span> <span class="muted">${r.dep_ok}/${r.dep_n}</span>`;
     function draw(){
-      const P = s => s.per[st.mo] || {};
-      const tot = k => R.sites.reduce((a,s)=>a+(P(s)[k]||0),0);
-      const unb = R.sites.reduce((a,s)=>a+(s.unbanked_ytd||0),0);
-      let x = `<div class="card"><h2>Cash on site <small>Kobas till cash against the site cash-up sheet against what reached the bank</small></h2>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px">${R.months.concat(['YTD']).map(m=>`<span class="chip sm ${m===st.mo?'on':''}" data-mo="${m}">${esc(ML(m))}${m===cur?' so far':''}</span>`).join('')}</div>`;
+      const M = st.mo==='YTD' ? R.year : R.months.find(m=>m.key===st.mo);
+      const T = M.total;
+      const extra = EXTRA.filter(([k])=>M.rows.some(r=>Math.abs(r[k])>0.005));
+      const rows = M.rows.filter(r=>!(/^(hq|admin)$/i.test(r.site) && !['opening','cash_in','wages','deposit','closing'].some(k=>Math.abs(r[k])>0.005)));
+      let x = `<div class="card"><h2>Cash report <small>cash taken on site, cash banked, and what is left, per the Cash report sheet</small></h2>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px">${R.months.map(m=>`<span class="chip sm ${m.key===st.mo?'on':''}" data-mo="${m.key}">${esc(m.label.replace(/ \d{4}$/,''))}</span>`).join('')}<span class="chip sm ${st.mo==='YTD'?'on':''}" data-mo="YTD">Year</span></div>`;
       const tiles = [
-        {l:`Kobas cash, ${ML(st.mo)}`, v:gbp(tot('kobas')), s:'cash the tills took', tip:'<b>Kobas</b><br>Cash declared in the Kobas Cash Log, every site.'},
-        {l:'Should be banked', v:gbp(tot('to_bank')), s:`after ${gbp(tot('petty'))} petty cash`, tip:'<b>Cash-up sheet</b><br>Z-report cash less petty-cash purchases, from the Cash UP workbooks. Sites without a cash-up tab are not in this figure.'},
-        {l:'Counted on site', v:gbp(tot('counted')), s:`${sgn(tot('count_var'))} against expected on counted days`, tip:'<b>Actual cash</b><br>What the site counted, where it has been counted. Days not yet counted are left out of the over/short figure.'},
-        {l:'Banked in Xero', v:gbp(tot('banked')), s:`${R.sites.reduce((a,s)=>a+(P(s).lodgements||0),0)} lodgements`, tip:'<b>Banked</b><br>Money into the operating bank from contact Cash, G4S or Loomis, in the Xero bank feed.'},
-        {l:`Not banked, ${D.as_of.slice(0,4)} to date`, v:gbp(unb), s:'should be banked less banked', state: unb>20000?'bad':'good', tip:'<b>Cash not seen in the bank</b><br>Per site: cash-up cash to bank (or Kobas cash where there is no cash-up) since 1 January, less cash lodged in Xero. Cash banked in January from December takings makes a site look ahead.'},
+        {l:'Cash in', v:m2(T.cash_in), s:'from Kobas', tip:'<b>Cash In</b><br>Cash sales per Kobas, as keyed on the Cash report.'},
+        {l:'Cash deposit', v:m2(T.deposit), s:'from the bank statement', tip:'<b>Cash Deposit</b><br>Cash banked or collected, as keyed on the Cash report.'},
+        {l:'Closing', v:m2(T.closing), s:'opening + cash in - wages - deposit', state: T.closing<0?'bad':'', tip:'<b>Closing</b><br>Cash still on site at the end of the period, per the sheet. A minus means more was banked than taken in the period.'},
+        {l:'Ticked to the bank', v:`${T.dep_ok} of ${T.dep_n}`, s: T.not_ticked>0.005 ? `${m2(T.not_ticked)} not ticked` : 'every deposit found in the bank', state: T.dep_ok===T.dep_n?'good':'bad', tip:'<b>Bank ticks</b><br>Each deposit on the sheet matched to a bank line in Xero.'},
       ];
       x += `<div class="tiles">` + tiles.map(t=>`<div class="tile ${t.state?'is-'+t.state:''}" data-tip="${esc(t.tip)}" tabindex="0"><div class="tl">${esc(t.l)}</div><div class="tv">${t.v}</div><div class="ts">${t.s}</div></div>`).join('') + `</div></div>`;
 
-      x += `<div class="card"><h2>By site <small>${esc(ML(st.mo))} · click a site for its days</small></h2><div style="overflow-x:auto"><table class="cashtbl" style="font-size:12px">
-        <thead><tr><th>Site</th><th class="n">Kobas</th><th class="n">Z cash</th><th class="n">Z vs Kobas</th><th class="n">Petty</th><th class="n">To bank</th><th class="n">Counted</th><th class="n">Over/short</th><th class="n">Banked</th><th class="n">Bank vs cash, month</th><th class="n">Bank vs cash, year</th><th>Last banked</th></tr></thead><tbody>`;
-      const rows = R.sites.slice().sort((a,b)=>(b.unbanked_ytd||0)-(a.unbanked_ytd||0));
-      rows.forEach(s=>{
-        const p = P(s);
-        const gapM = s.has_cashup ? p.to_bank - p.banked : p.kobas - p.banked;
-        x += `<tr class="cr" data-code="${esc(s.code)}" style="cursor:pointer"><td style="white-space:nowrap"><b>${esc(s.code)}</b>${s.has_cashup?'':' <span class="muted" style="font-size:10.5px">no cash-up</span>'}</td>
-          <td class="n">${n0(p.kobas)}</td>
-          <td class="n">${s.has_cashup?n0(p.z):'<span class="muted">–</span>'}</td>
-          ${s.has_cashup?diffCell(p.z-p.kobas, Math.max(250,(p.kobas||0)*0.03)):'<td class="n muted">–</td>'}
-          <td class="n">${s.has_cashup?n0(p.petty):'–'}</td>
-          <td class="n">${s.has_cashup?n0(p.to_bank):'–'}</td>
-          <td class="n" data-tip="${p.counted_days} of ${p.traded_days} trading days counted">${s.has_cashup?n0(p.counted)+` <span class="muted" style="font-size:11px">${p.counted_days}/${p.traded_days}d</span>`:'–'}</td>
-          ${s.has_cashup&&p.counted_days?diffCell(p.count_var,100):'<td class="n muted">–</td>'}
-          <td class="n">${n0(p.banked)}</td>
-          ${diffCell(-gapM, 1000)}
-          <td class="n ${Math.abs(s.unbanked_ytd||0)>500?'bad':'good'}"><b>${-(s.unbanked_ytd||0)>0?'+':''}${n0(-(s.unbanked_ytd||0))}</b></td>
-          <td class="muted" style="white-space:nowrap">${s.last_banked?fmtD(s.last_banked):'<span class="bad">never this year</span>'}${s.g4s?' <span style="font-size:10.5px">G4S</span>':''}</td></tr>`;
-        if(st.open===s.code){
-          x += `<tr><td colspan="12" style="background:var(--bg)"><div>
-            <div><table style="font-size:12px"><thead><tr><th>Day</th><th class="n">Kobas</th><th class="n">Z cash</th><th class="n">Petty</th><th class="n">To bank</th><th class="n">Counted</th><th class="n">Over / short</th></tr></thead><tbody>
-            ${s.daily.slice().reverse().map(r=>`<tr><td>${fmtD(r.date)}</td><td class="n">${n0(r.kobas_cash)}</td><td class="n">${n0(r.z_cash)}</td><td class="n">${n0(r.petty)}</td><td class="n">${n0(r.to_bank)}</td><td class="n">${r.counted?n0(r.counted):'<span class="muted">not counted</span>'}</td>${r.counted?diffCell(r.counted-(r.to_bank||0),20):'<td class="n muted">–</td>'}</tr>`).join('')}
-            </tbody></table></div>
-            <div style="margin-top:8px;font-size:12.5px"><b>Cash lodged in the bank, last 95 days:</b> ${(s.lodgements||[]).slice().reverse().map(b=>`${fmtD(b.date)} £${n0(b.amount)}`).join(' · ') || '<span class="bad">none in the Xero bank feed</span>'}
-            <div class="src">${s.g4s?`Banks through G4S: reads <b>${esc(s.g4s)}</b> on the bank statement, reconciled to the contact Cash in Xero. `:'Not on the G4S round. '}Cash-up: ${esc(s.source||'no tab in any of the three Cash UP workbooks')}. Counted to ${s.last_counted?fmtD(s.last_counted):'never'}.</div></div></div></td></tr>`;
-        }
+      x += `<div class="card"><h2>${esc(M.label)} <small>by site</small></h2><div style="overflow-x:auto"><table class="cashtbl" style="font-size:12.5px">
+        <thead><tr><th>Site</th><th class="n">Opening</th><th class="n">Cash In</th><th class="n">Cash Wages</th><th class="n">Cash Deposit</th><th class="n">Closing</th>${extra.map(([k,l])=>`<th class="n">${l}</th>`).join('')}<th class="n">Bank ✓</th></tr></thead><tbody>`;
+      rows.forEach(r=>{
+        x += `<tr><td style="white-space:nowrap"><b>${esc(r.site)}</b></td>${cell(r.opening)}${cell(r.cash_in)}${cell(r.wages)}${cell(r.deposit)}${cell(r.closing, r.closing<-0.005?'bad':'')}`
+          + extra.map(([k])=>`<td class="n">${Math.abs(r[k])<0.005?'<span class="muted">–</span>':m2(r[k])}${k==='other'&&r.note?` <span class="muted" style="font-size:10.5px">${esc(r.note)}</span>`:''}</td>`).join('')
+          + `<td class="n" ${r.dep_n?`data-tip="${r.dep_ok} of ${r.dep_n} deposits found in the bank${r.not_ticked>0.005?'<br>'+m2(r.not_ticked)+' not ticked':''}"`:''}>${tick(r)}</td></tr>`;
       });
-      const g = k => R.sites.reduce((a,s)=>a+(P(s)[k]||0),0);
-      x += `<tr><th>Total</th><th class="n">${n0(g('kobas'))}</th><th class="n">${n0(g('z'))}</th><th></th><th class="n">${n0(g('petty'))}</th><th class="n">${n0(g('to_bank'))}</th><th class="n">${n0(g('counted'))}</th><th class="n">${n0(g('count_var'))}</th><th class="n">${n0(g('banked'))}</th><th></th><th class="n">${-unb>0?"+":""}${n0(-unb)}</th><th></th></tr>`;
-      x += `</tbody></table></div>
-        <div class="src">Cash-up vs Kobas: the cash-up sheet's Z-report cash less Kobas declared cash. Over / short: counted cash less what the cash-up says should be there, on counted days only. Banked: lodgements land in batches, so one month can look short and the next long; the year column is the one to judge on. Bank vs cash is banked less what should have been banked: minus means cash missing from the bank, plus means more banked than the cash-up shows. Anything beyond £500 either way is a break.</div></div>`;
+      x += `<tr><th>Total</th><th class="n">${m2(T.opening)}</th><th class="n">${m2(T.cash_in)}</th><th class="n">${m2(T.wages)}</th><th class="n">${m2(T.deposit)}</th><th class="n">${m2(T.closing)}</th>${extra.map(([k])=>`<th class="n">${m2(T[k])}</th>`).join('')}<th class="n">${T.dep_ok}/${T.dep_n}</th></tr>
+        </tbody></table></div>
+        <div class="src">Same layout as the Summary tab of the Cash report. Bank ✓ counts the deposits keyed on each site's tab in the period that were found in the bank in Xero.</div></div>`;
 
-      // ---- month by month: cash taken against cash banked, with the running balance (2-Oct-2026) ----
-      {
-        const mos = R.months;
-        const should = (s,m) => { const p=s.per[m]||{}; return s.has_cashup ? (p.to_bank||0) : (p.kobas||0); };
-        const cell = v => `<td class="n ${Math.abs(v)>500?(v<0?'bad':'warn'):'good'}">${v>0?'+':''}${n0(v)}</td>`;
-        let mt = `<div class="card"><h2>Month by month <small>banked less cash taken, per site · minus = cash missing from the bank · hover for the running balance</small></h2>
-          <div style="overflow-x:auto"><table class="cashtbl" style="font-size:12px"><thead><tr><th>Site</th>${mos.map(m=>`<th class="n">${esc(ML(m).replace(' 2026',''))}${m===cur?'*':''}</th>`).join('')}<th class="n">Year</th><th class="n">Months out</th></tr></thead><tbody>`;
-        const tot = mos.map(()=>0);
-        const order = R.sites.slice().sort((a,b)=>(a.unbanked_ytd>b.unbanked_ytd?-1:1));
-        order.forEach(s=>{
-          let run = 0, bad = 0;
-          const tds = mos.map((m,i)=>{
-            const taken = should(s,m), banked = (s.per[m]||{}).banked||0, v = banked - taken;
-            run += v; tot[i] += v; if(Math.abs(v)>500 && m!==cur) bad++;
-            if(!taken && !banked) return '<td class="n muted">–</td>';
-            return `<td class="n ${Math.abs(v)>500?(v<0?'bad':'warn'):'good'}" data-tip="<b>${esc(s.code)}, ${esc(ML(m))}</b><br><span class='k'>Cash taken</span> £${n0(taken)}<br><span class='k'>Banked</span> £${n0(banked)}<br><span class='k'>This month</span> ${v>0?'+':''}£${n0(v)}<br><span class='k'>Running balance</span> ${run>0?'+':''}£${n0(run)}">${v>0?'+':''}${n0(v)}</td>`;
-          }).join('');
-          mt += `<tr><td style="white-space:nowrap"><b>${esc(s.code)}</b>${s.g4s?' <span class="muted" style="font-size:10.5px">G4S</span>':''}</td>${tds}${cell(run)}<td class="n ${bad?'bad':''}">${bad}</td></tr>`;
-        });
-        const yt = tot.reduce((a,b)=>a+b,0);
-        mt += `<tr><th>Total</th>${tot.map(v=>`<th class="n">${v>0?'+':''}${n0(v)}</th>`).join('')}<th class="n">${yt>0?'+':''}${n0(yt)}</th><th></th></tr></tbody></table></div>
-          <div class="src">Cash taken is the cash-up's cash to bank after petty cash, or Kobas cash where a site has no cash-up. Banked is cash lodged in Xero (G4S or counter deposit) dated in that month. A G4S collection that lands in the next month shows as minus then plus: a site that keeps going minus month after month is the one to chase. Months out counts closed months more than £500 adrift. * month in progress.</div></div>`;
-        x += mt;
-      }
-      x += `<div class="card"><h2>Read this first <small>${R.flags.length} items</small></h2>` +
-        (R.flags.map(f=>`<div class="li"><span class="pill ${f.level==='red'?'red':'amber'}">${f.level==='red'?'RED':'CHECK'}</span><div class="who">${esc(f.code)}</div><div class="what">${esc(f.text)}</div></div>`).join('') || '<div class="muted">Nothing flagged.</div>') +
-        `<div class="src">Sources: ${esc(R.sources.kobas)}; ${esc(R.sources.cashup)}; ${esc(R.sources.bank)}. Built ${esc(R.built.replace('T',' ').slice(0,16))}. Read only.</div></div>`;
+      x += `<div class="card"><h2>Not ticked to the bank <small>${R.open.length} of ${R.ticks_n} deposits this year</small></h2>` +
+        (R.open.map(t=>`<div class="li"><span class="pill ${t.state==='no'?'red':'amber'}">${t.state==='no'?'NOT IN BANK':'WAITING'}</span><div class="who">${esc(t.site)}</div><div class="what">${fmtY(t.date)}${t.note?' · '+esc(t.note):''}</div><div class="amt">${m2(t.amount)}</div></div>`).join('')
+          || '<div class="muted">Every deposit on the sheet has been found in the bank.</div>') +
+        (R.warnings||[]).map(e=>`<div class="li"><span class="pill amber">CHECK</span><div class="what">${esc(e)}</div></div>`).join('') +
+        `<div class="src">Source: <a href="${esc(R.sheet)}" target="_blank" rel="noopener" style="color:var(--orange-dk)">Cash report</a> (Summary and Bank ticks tabs), read ${esc((R.exported||R.built).replace('T',' ').slice(0,16))}. Read only.</div></div>`;
       w.innerHTML = x;
       wireTips(w); fitTiles();
       w.querySelectorAll('.chip[data-mo]').forEach(c=>c.onclick=()=>{ st.mo=c.dataset.mo; draw(); });
-      w.querySelectorAll('tr.cr').forEach(tr=>tr.onclick=()=>{ st.open = st.open===tr.dataset.code ? null : tr.dataset.code; draw(); });
     }
     draw();
   })();

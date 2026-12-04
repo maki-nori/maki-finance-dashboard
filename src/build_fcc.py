@@ -496,6 +496,72 @@ def load_cash_recon(today: date, gaps: list) -> dict | None:
     flags.sort(key=lambda f: (0 if f["level"] == "red" else 1, f["code"]))
     return dict(months=months, sites=sites, flags=flags, built=raw["built"], sources=raw["sources"])
 
+# ---------------------------------------------------------------------------
+# tab 6: cash report (4-Dec-2026, Michael): the 'Cash report' Google Sheet as it stands,
+# which supersedes the three-way cash reconciliation above on the Cash tab.
+# ---------------------------------------------------------------------------
+def load_cash_report(today: date, gaps: list) -> dict | None:
+    """Monthly cash per site exactly as the Cash report sheet's Summary tab has it, with each
+    deposit ticked against the bank. Built from cash_report.json (extract_cash_report.py)."""
+    fp = HERE / "cash_report.json"
+    if not fp.exists():
+        gaps.append(dict(company="Group", text="cash_report.json not built yet: run extract_cash_report.py, so the Cash tab is empty."))
+        return None
+    raw = json.loads(fp.read_text())
+    keys = ("opening", "cash_in", "wages", "deposit", "closing", "pending", "unknown", "directors", "other")
+    ticks = raw.get("ticks", [])
+    months = []
+    for m in raw["months"]:
+        rows = []
+        for r in m["rows"]:
+            tk = [t for t in ticks if t["site"] == r["site"] and t["date"].startswith(m["key"])]
+            row = {k: money(r.get(k, 0)) for k in keys}
+            row.update(site=r["site"], note=r.get("note", ""), dep_n=len(tk),
+                       dep_ok=len([t for t in tk if t["state"] == "ok"]),
+                       dep_wait=len([t for t in tk if t["state"] == "wait"]),
+                       not_ticked=money(sum(t["amount"] for t in tk if t["state"] != "ok")))
+            rows.append(row)
+        tot = {k: money(sum(r[k] for r in rows)) for k in keys}
+        for k in ("dep_n", "dep_ok", "dep_wait"):
+            tot[k] = sum(r[k] for r in rows)
+        tot["not_ticked"] = money(sum(r["not_ticked"] for r in rows))
+        months.append(dict(key=m["key"], label=d(m["key"] + "-01").strftime("%B %Y"), rows=rows, total=tot))
+    if not months:
+        return None
+    # year to date: every month block on the sheet added up, sites in the newest block's order
+    order = [r["site"] for r in months[-1]["rows"]]
+    yrows = []
+    for site in order:
+        acc = {k: 0.0 for k in keys}
+        cnt = dict(dep_n=0, dep_ok=0, dep_wait=0, not_ticked=0.0)
+        for m in months:
+            for r in m["rows"]:
+                if r["site"] == site:
+                    for k in keys:
+                        acc[k] += r[k]
+                    for k in cnt:
+                        cnt[k] += r[k]
+        acc["opening"] = next((r["opening"] for r in months[0]["rows"] if r["site"] == site), 0.0)
+        acc["closing"] = acc["opening"] + acc["cash_in"] - acc["wages"] - acc["deposit"]
+        row = {k: money(v) for k, v in acc.items()}
+        row.update(site=site, note="", **cnt)
+        row["not_ticked"] = money(row["not_ticked"])
+        yrows.append(row)
+    ytot = {k: money(sum(r[k] for r in yrows)) for k in keys}
+    for k in ("dep_n", "dep_ok", "dep_wait"):
+        ytot[k] = sum(r[k] for r in yrows)
+    ytot["not_ticked"] = money(sum(r["not_ticked"] for r in yrows))
+    year = dict(key="YTD", label=f"{months[0]['label'].split()[0]} to {months[-1]['label']}", rows=yrows, total=ytot)
+    open_items = [t for t in ticks if t["state"] != "ok"]
+    flags = [dict(level="red" if t["state"] == "no" else "amber", code=t["site"],
+                  text=f"{t['amount']:,.2f} deposit dated {d(t['date']).strftime('%-d %b')} on the Cash report: "
+                       + (t.get("note") or ("not in the bank." if t["state"] == "no" else "not ticked to the bank yet.")))
+             for t in open_items]
+    return dict(months=months, year=year, open=open_items, flags=flags, built=raw["built"], exported=raw.get("exported"),
+                sheet=raw.get("sheet"), ticks_n=len(ticks), ticks_ok=len([t for t in ticks if t["state"] == "ok"]),
+                ticked_amt=money(sum(t["amount"] for t in ticks if t["state"] == "ok")), warnings=raw.get("warnings", []))
+
+
 
 # ---------------------------------------------------------------------------
 # tab 3: company health
@@ -1198,6 +1264,16 @@ def build(root: Path, today: date) -> dict:
             attention.append(dict(level="amber", company=code, text=f"Bank feed last row is {last_row.isoformat()}, {(today - last_row).days} days old.", tab="calendar"))
         src = f"{c['feed']} (bank feed, last row {last_row.isoformat()})"
         items_c, p, obs, uncoded = outflows_for_company(c, feed, today, cfg, src, horizon, grace, lookback)
+        # A payment the feed cannot have seen yet is not overdue: if the bank feed stops before the
+        # due date (dead Xero connection, feed not refreshed), say so instead of alarming.
+        # 14 Oct 2026: IKI2's feed stopped at 16 Sep (South Ikigai Ltd dropped off the Xero app)
+        # and produced four false overdues (PAYE, payroll, rent, Nest).
+        if (today - last_row).days > grace:
+            for i in items_c:
+                if i["status"] == "overdue" and d(i["date"]) > last_row:
+                    i["status"] = "check"
+                    i["note"] = (i["note"].replace(" Expected by pattern, not seen in the bank feed.", "")
+                                 + f" Bank feed stops at {last_row.isoformat()}, so this cannot be checked yet: refresh the Xero feed.").strip()
         calendar += items_c
         if uncoded > 0:
             gaps.append(dict(company=code, text=f"{uncoded:,.0f} of payments in the last {lookback} days have no contact in Xero, so they are not on the calendar."))
@@ -1405,9 +1481,10 @@ def build(root: Path, today: date) -> dict:
         for f in ma["flags"]:
             if f["level"] == "red":
                 att.append(dict(level="red", company=alias.get(f["code"], f["code"]), text=f["text"], tab="ma"))
-    cashrec = load_cash_recon(today, gaps)
-    if cashrec:
-        for f in cashrec["flags"]:
+    # 4-Dec-2026 (Michael): the Cash report sheet supersedes the three-way cash reconciliation.
+    cashrep = load_cash_report(today, gaps)
+    if cashrep:
+        for f in cashrep["flags"]:
             if f["level"] == "red":
                 att.append(dict(level="red", company=f["code"], text=f["text"], tab="cash"))
     # utilities (12-Oct-2026): gas and electricity per site, so no site gets hit with a year in one go again
@@ -1442,7 +1519,7 @@ def build(root: Path, today: date) -> dict:
         health=health,
         ma=ma,
         mayears=mayears,
-        cashrec=cashrec,
+        cashrep=cashrep,
         bep=bep,
         utilities=utilities,
         prior_year=prior_pl,

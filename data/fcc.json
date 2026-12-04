@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-04T12:11:30+04:00",
+ "generated_at": "2026-12-04T12:12:05+04:00",
  "as_of": "2026-12-04",
  "companies": [
   {
@@ -47569,7 +47569,7 @@
     "text": "Kobas cash 15,948 against cash-up Z cash 17,806 this year (+11.7%)."
    }
   ],
-  "built": "2026-12-04T12:11:29",
+  "built": "2026-12-04T12:12:04",
   "sources": {
    "kobas": "data/sources/kobas_cashlog_daily_2026.csv (Kobas Cash Log, cash_declared)",
    "cashup": "'Maki 1-10', 'Maki 11-17' and 'Maki 18+ New 2025 Cash UP' workbooks, per-site tab, columns A-J",
